@@ -53,7 +53,7 @@ Prasyarat: Python 3.10 atau lebih baru (diuji pada 3.12) dan MySQL 8.
 ```bash
 git clone <url-repo> && cd repower-atlas
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-local.txt
 cp .env.example .env                                   # Windows: copy .env.example .env
 mysql -u root -p < schema.sql                          # opsional; aplikasi juga membuat tabel otomatis
 python -m app.check                                    # uji semua kredensial dan layanan
@@ -86,6 +86,7 @@ Jangan pernah meng-commit file `.env`.
 | Perintah | Fungsi |
 |---|---|
 | `python -m app.run` | Menjalankan aplikasi |
+| `python -m app.refresh --ml` | Pekerjaan berat dari laptop (peta PLTU, berita, pelatihan model) ke database di `.env` |
 | `python -m app.check` | Menguji `.env`, MySQL, Cloudinary, Azure OpenAI, NewsAPI, dan layanan data |
 | `python -m app.ml` | Melatih model (naif, drift, tren, MLP global) dengan backtest, dan mendeteksi anomali |
 | `python -m app.evalai` | Evaluasi AI: 24 pertanyaan, mengukur verifikasi angka, akurasi menjawab, akurasi menolak, latensi, token |
@@ -97,12 +98,25 @@ Jangan pernah meng-commit file `.env`.
 ```
 app/        main.py (API), ingest.py, news.py, ml.py, ai.py, facts.py, evalai.py,
             quality.py, media.py, config.py, db.py, check.py, run.py, reportpack.py
-static/     halaman HTML, ui.js, style.css
+public/     halaman HTML, ui.js, style.css (dilayani CDN di Vercel)
+main.py     titik masuk Vercel (mengekspos objek app)
+vercel.json cron harian pengambilan data
 tests/      uji pytest
 eval/       hasil evaluasi AI terakhir
 laporan/    PDF yang dihasilkan reportpack
 schema.sql  struktur database
 ```
+
+## Deploy ke Vercel
+
+`main.py` mengekspos objek `app` untuk runtime Python Vercel, dan halaman statis ada di `public/`.
+
+1. Siapkan database MySQL eksternal, lalu jalankan `schema.sql` (tabel juga dibuat otomatis saat pertama jalan).
+2. Impor repo di Vercel dan isi semua variabel dari `.env.example` di Settings, Environment Variables. Tambahkan `CRON_SECRET` (string acak) dan `APP_ENV=production`; isi `DB_SSL=true` jika penyedia MySQL mewajibkan TLS.
+3. Deploy, lalu buka `https://NAMA-PROYEK.vercel.app/api/health`; hasilnya harus `"db": "ok"`.
+4. Isi data berat dari laptop ke database yang sama: `python -m app.refresh --ml`.
+
+Batas di Vercel: tidak ada thread latar (data diambil oleh Vercel Cron harian dan tombol Perbarui data, tanpa peta PLTU); peta PLTU, pelatihan model, dan laporan PDF dijalankan dari laptop; unggahan maksimal 4 MB; paket gratis hanya untuk penggunaan non-komersial; cache dan pembatas laju bersifat per instans.
 
 ## Keamanan
 

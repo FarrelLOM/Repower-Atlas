@@ -28,8 +28,10 @@ def run():
     with engine.begin() as c:
         c.execute(text("INSERT INTO ai_eval_runs(version,n,grounded,acc_answer,acc_abstain,p50,p95,tokens) VALUES(:v,:n,:g,:a,:b,:p,:q,:t)"),
                   dict(v=ai.PROMPT_VERSION, n=s["n"], g=s["grounded"], a=s["acc_answer"], b=s["acc_abstain"], p=s["p50"], q=s["p95"], t=s["tokens"]))
-    os.makedirs(os.path.join(os.path.dirname(__file__), "..", "eval"), exist_ok=True)
-    json.dump(dict(summary=s, version=ai.PROMPT_VERSION, cases=res), open(os.path.join(os.path.dirname(__file__), "..", "eval", "last_run.json"), "w", encoding="utf8"), ensure_ascii=False, indent=1)
+    try:
+        p = os.path.join(os.path.dirname(__file__), "..", "eval"); os.makedirs(p, exist_ok=True)
+        json.dump(dict(summary=s, version=ai.PROMPT_VERSION, cases=res), open(os.path.join(p, "last_run.json"), "w", encoding="utf8"), ensure_ascii=False, indent=1)
+    except OSError: pass  # filesystem baca-saja (mis. Vercel); ringkasan tetap tersimpan di MySQL
     print(f"\nTerverifikasi {s['grounded']:.0%} | akurasi menjawab {s['acc_answer']:.0%} | akurasi menolak {s['acc_abstain']:.0%} | p50 {s['p50']} ms | p95 {s['p95']} ms | {s['tokens']} token")
     return s
 if __name__ == "__main__":

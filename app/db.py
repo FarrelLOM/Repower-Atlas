@@ -6,7 +6,8 @@ load_dotenv()
 E = os.environ
 engine = create_engine(
     f"mysql+pymysql://{E['DB_USER']}:{quote_plus(E['DB_PASSWORD'])}@{E['DB_HOST']}:{E.get('DB_PORT','3306')}/{E['DB_NAME']}?charset=utf8mb4",
-    pool_size=10, max_overflow=20, pool_pre_ping=True, pool_recycle=1800)
+    pool_size=1 if E.get("VERCEL") else 10, max_overflow=2 if E.get("VERCEL") else 20, pool_pre_ping=True, pool_recycle=300 if E.get("VERCEL") else 1800,
+    connect_args=({"ssl": {"ca": __import__("certifi").where()}} if (E.get("DB_SSL") or "").lower() in ("1", "true", "yes") else {}))
 DDL = [
  "CREATE TABLE IF NOT EXISTS users(id INT AUTO_INCREMENT PRIMARY KEY, username VARCHAR(64) UNIQUE, pw_hash VARCHAR(255))",
  "CREATE TABLE IF NOT EXISTS series(indicator VARCHAR(32), country VARCHAR(8), year SMALLINT, value DOUBLE, src_hash CHAR(64), PRIMARY KEY(indicator,country,year))",

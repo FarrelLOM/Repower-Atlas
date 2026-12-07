@@ -1,0 +1,6 @@
+# Untuk komputer lokal: runtime + server + pelatihan model + laporan PDF + uji
+-r requirements.txt
+uvicorn[standard]==0.30.6
+scikit-learn==1.5.2
+matplotlib==3.9.2
+pytest

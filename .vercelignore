@@ -1,0 +1,9 @@
+tests/
+eval/
+laporan/
+.pytest_cache/
+__pycache__/
+*.md
+schema.sql
+pytest.ini
+requirements-local.txt

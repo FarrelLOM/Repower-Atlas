@@ -1,9 +1,9 @@
-import os, re, time, hashlib, threading
+import os, re, time, hmac, hashlib, threading
 from datetime import datetime, timedelta, timezone
 import jwt, numpy as np
 from argon2 import PasswordHasher
 from cryptography.fernet import Fernet
-from fastapi import FastAPI, Depends, HTTPException, Request, Response, BackgroundTasks
+from fastapi import FastAPI, Depends, Header, HTTPException, Request, Response, BackgroundTasks
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -16,7 +16,7 @@ C.require()
 from . import db, ingest, media
 from . import ai as aimod, quality, evalai, news
 from . import facts as fx
-E = os.environ; PH = PasswordHasher(); DUMMY = PH.hash("x")
+E = os.environ; PH = PasswordHasher(); DUMMY = PH.hash("x"); IS_V = bool(E.get("VERCEL"))
 JWT = E["JWT_SECRET"]; FER = Fernet(E["FERNET_KEY"].encode()); PROD = E.get("APP_ENV") == "production"
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(GZipMiddleware, minimum_size=800)
@@ -65,7 +65,7 @@ class Login(BaseModel):
 _hits = {}
 @app.post("/api/login")
 def login(b: Login, req: Request, res: Response):
-    ip = req.client.host; now = time.time(); h = [t for t in _hits.get(ip, []) if now - t < 60]
+    ip = (req.headers.get("x-forwarded-for", "").split(",")[0].strip() if IS_V else "") or req.client.host; now = time.time(); h = [t for t in _hits.get(ip, []) if now - t < 60]
     if len(h) >= 5: raise HTTPException(429, "terlalu banyak percobaan")
     _hits[ip] = h + [now]
     with db.engine.connect() as c:
@@ -110,7 +110,10 @@ def _plants_bg():  # peta PLTU lambat (Overpass); dijalankan di thread sendiri s
     threading.Thread(target=f, daemon=True).start()
 def _ingest(): ingest.run_all(); news.run(); _c.clear(); _plants_bg()
 @app.post("/api/ingest")
-def do_ingest(bg: BackgroundTasks, u=Depends(user)): bg.add_task(_ingest); return {"ok": True}
+def do_ingest(bg: BackgroundTasks, u=Depends(user)):
+    if IS_V: _ingest()  # serverless: tugas latar tidak dijamin selesai, jalankan sinkron (peta PLTU tidak diambil di sini)
+    else: bg.add_task(_ingest)
+    return {"ok": True, "sinkron": IS_V}
 @app.post("/api/report")
 def report(ai: int = 0, u=Depends(user)):
     with db.engine.connect() as c:
@@ -226,6 +229,7 @@ def _eval():
 @app.post("/api/ai/eval")
 def ai_eval(bg: BackgroundTasks, u=Depends(user)):
     if not aimod.enabled(): raise HTTPException(409, "Azure OpenAI belum dikonfigurasi")
+    if IS_V: _ev["running"] = True; _eval(); return {"running": False}
     if not _ev["running"]: _ev["running"] = True; bg.add_task(_eval)
     return {"running": True}
 @app.get("/api/news")
@@ -247,7 +251,9 @@ def news_status(u=Depends(user)):
     return dict(total=n, key=bool((E.get("NEWSAPI_KEY") or "").strip()), log=[[s, st, r, no, t.isoformat()] for s, st, r, no, t in lg])
 @app.post("/api/news/refresh")
 def news_refresh(bg: BackgroundTasks, u=Depends(user)):
-    bg.add_task(lambda: (news.run(), _c.clear())); return {"ok": True}
+    if IS_V: news.run(); _c.clear()
+    else: bg.add_task(lambda: (news.run(), _c.clear()))
+    return {"ok": True, "sinkron": IS_V}
 @app.get("/api/news/{nid}")
 def news_item(nid: str, u=Depends(user)): return _item(nid)
 @app.post("/api/news/{nid}/ai")
@@ -285,8 +291,19 @@ def insights(u=Depends(user)):
     cards.append(dict(tag="Berita", headline=nw[0][0] if nw else "Belum ada berita tersimpan", body="Sorotan terbaru seputar listrik, batu bara, dan transisi energi yang membentuk konteks data." if nw else "Buka halaman Data, klik Perbarui data, lalu lihat halaman Berita.",
         impact="", links=[dict(title=t, source=s, url=url) for t, s, url in nw]))
     return cards
-@app.on_event("startup")
-def start():
+@app.get("/api/health")
+def health():
+    try:
+        with db.engine.connect() as c: c.execute(text("SELECT 1"))
+        d = "ok"
+    except Exception as e: d = type(e).__name__
+    return {"status": "ok", "vercel": IS_V, "db": d}
+@app.get("/api/cron/ingest")
+def cron_ingest(authorization: str | None = Header(default=None)):
+    secret = E.get("CRON_SECRET", "")
+    if not secret or not authorization or not hmac.compare_digest(authorization.encode(), f"Bearer {secret}".encode()): raise HTTPException(401)
+    _ingest(); return {"ok": True}
+def _boot():
     db.init()
     with db.engine.begin() as c:
         row = c.execute(text("SELECT pw_hash FROM users WHERE username=:u"), {"u": E["ADMIN_USER"]}).first()
@@ -300,5 +317,10 @@ def start():
             try: _ingest()
             except Exception: pass
             time.sleep(int(E.get("INGEST_INTERVAL_MIN", "360")) * 60)
-    threading.Thread(target=loop, daemon=True).start()
-app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "..", "static"), html=True), name="s")
+    if not IS_V: threading.Thread(target=loop, daemon=True).start()  # serverless: pengambilan data lewat Vercel Cron
+@app.on_event("startup")
+def start():
+    try: _boot()
+    except Exception as e: print("startup gagal:", type(e).__name__, str(e)[:150])  # jangan menjatuhkan seluruh fungsi
+_pub = os.path.join(os.path.dirname(__file__), "..", "public")
+if os.path.isdir(_pub): app.mount("/", StaticFiles(directory=_pub, html=True), name="s")  # di Vercel, public/ dilayani CDN

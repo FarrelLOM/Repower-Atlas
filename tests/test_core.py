@@ -57,3 +57,12 @@ def test_req_menyertakan_pesan_error_layanan(monkeypatch):
     try: ingest._req("GET", "https://x.test", tries=3)
     except RuntimeError as e: assert "apiKeyInvalid" in str(e)
     else: raise AssertionError("harus gagal")
+def test_titik_masuk_vercel_mengekspos_app():
+    import importlib; from app import main as m; assert importlib.import_module("main").app is m.app
+def test_health_dan_cron_butuh_rahasia(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main as m
+    monkeypatch.setenv("CRON_SECRET", "rahasia"); monkeypatch.setattr(m, "_ingest", lambda: None); c = TestClient(m.app)
+    assert c.get("/api/health").json()["status"] == "ok"
+    assert c.get("/api/cron/ingest").status_code == 401 and c.get("/api/cron/ingest", headers={"authorization": "Bearer salah"}).status_code == 401
+    assert c.get("/api/cron/ingest", headers={"authorization": "Bearer rahasia"}).status_code == 200

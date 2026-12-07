@@ -49,9 +49,9 @@ def gdelt():
             tp, i = topic(a.get("title")), hashlib.sha1(a["url"].encode()).hexdigest()[:16]
             if not tp or i in have: continue
             sm = im = ""
-            if fetched < 25:  # metadata pratinjau tautan (og:description) agar kartu berita informatif
+            if fetched < (8 if os.environ.get("VERCEL") else 25):  # metadata pratinjau tautan (og:description) agar kartu berita informatif
                 fetched += 1
-                try: pg = ingest._req("GET", a["url"], tries=1, timeout=8).text[:200000]; sm, im = _meta(pg, "og:description"), _meta(pg, "og:image")
+                try: pg = ingest._req("GET", a["url"], tries=1, timeout=5).text[:200000]; sm, im = _meta(pg, "og:description"), _meta(pg, "og:image")
                 except Exception: pass
             rows.append(dict(id=i, t=a["title"][:300], u=a["url"][:600], s=a.get("domain", "")[:80], sc="lokal", tp=tp, p=datetime.strptime(a["seendate"], "%Y%m%dT%H%M%SZ"), sm=sm[:2000], im=im[:600]))
         _save(rows); ingest.log("gdelt", "doc api", "", len(rows), "ok")
